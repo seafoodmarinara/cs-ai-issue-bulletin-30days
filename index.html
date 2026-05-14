@@ -376,6 +376,149 @@ body {
   font-weight: 500;
 }
 .note.expanded .expand-hint { display: none; }
+
+/* Ping button + badge */
+.ping-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+}
+.ping-btn {
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.55);
+  color: rgba(0,0,0,0.72);
+  border: 1px solid rgba(0,0,0,0.08);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ping-btn:hover {
+  background: rgba(255,255,255,0.85);
+  color: var(--ink);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+}
+.ping-btn.cooldown {
+  background: rgba(0,0,0,0.04);
+  color: rgba(0,0,0,0.45);
+  border-color: rgba(0,0,0,0.05);
+  cursor: not-allowed;
+  transform: none;
+}
+.ping-btn.cooldown:hover {
+  background: rgba(0,0,0,0.04);
+  transform: none;
+  box-shadow: none;
+}
+.ping-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(220,40,40,0.10);
+  color: #991b1b;
+  border: 1px solid rgba(220,40,40,0.18);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  animation: ping-pulse 2s ease-in-out 2;
+}
+@keyframes ping-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220,40,40,0.0); }
+  50% { box-shadow: 0 0 0 6px rgba(220,40,40,0.18); }
+}
+
+/* Name-picker modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(20,15,5,0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal-backdrop.show { display: flex; }
+.modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px 26px;
+  width: 100%;
+  max-width: 380px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.30);
+}
+.modal h2 {
+  margin: 0 0 6px 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.modal p {
+  margin: 0 0 16px 0;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+.modal select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  background: #fff;
+  margin-bottom: 16px;
+}
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.modal-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--rule);
+  background: #fff;
+  color: var(--ink);
+}
+.modal-btn.primary {
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
+}
+.modal-btn.primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Toast for ping result */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(100px);
+  background: #1a1f24;
+  color: #fff;
+  padding: 12px 20px;
+  border-radius: 8px;
+  font-size: 14px;
+  z-index: 200;
+  transition: transform 0.3s ease;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+  max-width: 90vw;
+}
+.toast.show { transform: translateX(-50%) translateY(0); }
+.toast.error { background: #b62324; }
 </style>
 </head>
 <body>
@@ -417,6 +560,23 @@ body {
 
   <div id="board" class="board"></div>
 </div>
+
+<!-- Name picker modal -->
+<div id="name-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2>Who's pinging?</h2>
+    <p>Pick your name once — we'll remember it on this browser for future pings.</p>
+    <select id="name-select" aria-label="Pick your name">
+      <option value="">— Choose your name —</option>
+    </select>
+    <div class="modal-actions">
+      <button class="modal-btn" id="name-cancel">Cancel</button>
+      <button class="modal-btn primary" id="name-confirm" disabled>Continue</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
 // =================================================================
@@ -624,6 +784,42 @@ const CLUSTERS = [
 const SNAPSHOT_DATE = "2026-05-13";
 
 // =================================================================
+// PING FEATURE CONFIG
+// =================================================================
+// Backend URL — set this after deploying the Cloudflare Worker.
+// If empty, the page runs in DEMO MODE: ping UI works locally but no Slack message is sent.
+const WORKER_URL = "https://cs-ai-bulletin-pinger.angel-dfa.workers.dev";
+
+const SLACK_CHANNEL_ID = "C08TK72GBRD";
+const BULLETIN_URL = "https://seafoodmarinara.github.io/cs-ai-issue-bulletin-30days/";
+
+const TEAM_MEMBERS = [
+  "Angel", "Ann", "Beth", "Dianne", "Diego",
+  "Enrico (Rico)", "Julio", "Leizel", "Martin",
+  "Patriz", "Ryan", "Sean", "Shai", "Zwingli"
+];
+
+// Each cluster's "most recent parent message" Slack TS — pings reply inside this thread.
+// Keyed by cluster title.
+const CLUSTER_SLACK_TS = {
+  "Incorrect refund amount or scope": "1777865508.048029",
+  "Pause subscription escalated even though already processed": "1776447419.672419",
+  "Feedback SMS triggered before order is delivered": "1776987413.554239",
+  "Ashley sends incorrect product / shipping info": "1777046412.793209",
+  "Support tool card out of sync with subscription state": "1778633488.995679",
+  "Unnecessary escalation for tasks AI could handle": "1776979143.475049",
+  "Ashley continues follow-ups after customer requests to stop": "1777721007.099229",
+  "35% lifetime discount widget error": "1777546321.624399",
+  "Old tickets reopening due to 1-year snooze expiring": "1778515790.052839",
+  "Stuck tickets in inbox (not snoozed after Ashley response)": "1778569461.672759",
+  "Ashley confuses order numbers in the conversation": "1776442848.613779",
+  "Non-standard retention offers (intentional A/B test)": "1776121576.175519"
+};
+
+const COOLDOWN_MS = 24 * 60 * 60 * 1000;  // 24h
+const AUTO_CLEAR_MS = 7 * 24 * 60 * 60 * 1000;  // 7 days
+
+// =================================================================
 // Rendering
 // =================================================================
 let filterStatus = 'all';
@@ -755,6 +951,7 @@ function renderNote(c, displayIdx) {
       <span class="meta-dot"></span>
       <span>${esc(dateLabel)}</span>
     </div>
+    <div class="ping-row" data-ping-row data-cluster-title="${esc(c.title)}"></div>
   `;
 
   // Hidden body
@@ -830,9 +1027,188 @@ function wireUp() {
   });
 }
 
+// =================================================================
+// PING FEATURE
+// =================================================================
+const PING_STORAGE_KEY = 'cs_ai_pings_v1';
+const NAME_STORAGE_KEY = 'cs_ai_pinger_name_v1';
+
+function loadPings() {
+  try {
+    const raw = localStorage.getItem(PING_STORAGE_KEY);
+    if (!raw) return {};
+    const all = JSON.parse(raw);
+    // Auto-clear pings older than AUTO_CLEAR_MS
+    const now = Date.now();
+    const cleaned = {};
+    for (const [key, ping] of Object.entries(all)) {
+      if (now - ping.at < AUTO_CLEAR_MS) cleaned[key] = ping;
+    }
+    if (Object.keys(cleaned).length !== Object.keys(all).length) {
+      localStorage.setItem(PING_STORAGE_KEY, JSON.stringify(cleaned));
+    }
+    return cleaned;
+  } catch (e) { return {}; }
+}
+function savePings(pings) {
+  try { localStorage.setItem(PING_STORAGE_KEY, JSON.stringify(pings)); } catch (e) {}
+}
+function getPing(clusterTitle) {
+  return loadPings()[clusterTitle] || null;
+}
+function setPing(clusterTitle, ping) {
+  const all = loadPings();
+  all[clusterTitle] = ping;
+  savePings(all);
+}
+function getPingerName() {
+  try { return localStorage.getItem(NAME_STORAGE_KEY) || null; } catch (e) { return null; }
+}
+function setPingerName(name) {
+  try { localStorage.setItem(NAME_STORAGE_KEY, name); } catch (e) {}
+}
+
+function refreshPingRows() {
+  document.querySelectorAll('[data-ping-row]').forEach(row => {
+    const title = row.getAttribute('data-cluster-title');
+    const ping = getPing(title);
+    const now = Date.now();
+    if (ping && now - ping.at < COOLDOWN_MS) {
+      // In cooldown — show badge
+      const ageMs = now - ping.at;
+      const ageStr = ageMs < 60000 ? 'just now' :
+        ageMs < 3600000 ? Math.floor(ageMs / 60000) + 'm ago' :
+        Math.floor(ageMs / 3600000) + 'h ago';
+      row.innerHTML = `<span class="ping-badge" title="Re-ping unlocks in 24h">🔔 Pinged ${esc(ageStr)} by ${esc(ping.by)}</span>`;
+    } else if (ping) {
+      // Past cooldown but within auto-clear — show muted indicator + allow re-ping
+      const days = Math.floor((now - ping.at) / 86400000);
+      row.innerHTML = `
+        <button class="ping-btn" data-action="ping">🔔 Re-ping for update</button>
+        <span style="margin-left:8px;font-size:11px;color:rgba(0,0,0,0.45);">last pinged ${days}d ago</span>
+      `;
+    } else {
+      row.innerHTML = `<button class="ping-btn" data-action="ping">🔔 Ping for update</button>`;
+    }
+  });
+}
+
+// Hook ping clicks (delegated)
+document.getElementById('board').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action="ping"]');
+  if (!btn) return;
+  e.stopPropagation();
+  const row = btn.closest('[data-ping-row]');
+  const clusterTitle = row.getAttribute('data-cluster-title');
+  startPingFlow(clusterTitle);
+});
+
+function startPingFlow(clusterTitle) {
+  const name = getPingerName();
+  if (!name) {
+    openNameModal(name => doPing(clusterTitle, name));
+  } else {
+    doPing(clusterTitle, name);
+  }
+}
+
+async function doPing(clusterTitle, name) {
+  // Find the cluster object
+  const cluster = CLUSTERS.find(c => c.title === clusterTitle);
+  if (!cluster) return;
+
+  const slackTs = CLUSTER_SLACK_TS[clusterTitle];
+  if (!slackTs) {
+    showToast('No Slack thread mapped for this issue.', true);
+    return;
+  }
+
+  // Optimistic UI
+  setPing(clusterTitle, { at: Date.now(), by: name });
+  refreshPingRows();
+
+  if (!WORKER_URL) {
+    showToast('Demo mode — ping recorded locally. Set up Cloudflare Worker to send to Slack.');
+    return;
+  }
+
+  try {
+    const dates = cluster.reports.map(r => parseDate(r.date)).filter(Boolean);
+    const lastDate = dates.length ? new Date(Math.max(...dates.map(d => d.getTime()))) : null;
+    const resp = await fetch(WORKER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cluster_title: cluster.title,
+        slack_ts: slackTs,
+        channel_id: SLACK_CHANNEL_ID,
+        pinger_name: name,
+        bulletin_url: BULLETIN_URL,
+        count: cluster.reports.length,
+        latest_date: lastDate ? lastDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—',
+        status: cluster.status
+      })
+    });
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      throw new Error('Slack post failed: ' + resp.status + ' ' + text);
+    }
+    showToast('✅ Pinged @channel in Slack.');
+  } catch (err) {
+    showToast('Ping recorded locally, but Slack message failed: ' + err.message, true);
+  }
+}
+
+// ---------- Name picker modal ----------
+let pendingPingCallback = null;
+
+function openNameModal(onConfirm) {
+  pendingPingCallback = onConfirm;
+  const sel = document.getElementById('name-select');
+  sel.innerHTML = '<option value="">— Choose your name —</option>' +
+    TEAM_MEMBERS.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  document.getElementById('name-confirm').disabled = true;
+  document.getElementById('name-modal').classList.add('show');
+  sel.focus();
+}
+function closeNameModal() {
+  document.getElementById('name-modal').classList.remove('show');
+  pendingPingCallback = null;
+}
+document.getElementById('name-select').addEventListener('change', (e) => {
+  document.getElementById('name-confirm').disabled = !e.target.value;
+});
+document.getElementById('name-cancel').addEventListener('click', closeNameModal);
+document.getElementById('name-confirm').addEventListener('click', () => {
+  const name = document.getElementById('name-select').value;
+  if (!name) return;
+  setPingerName(name);
+  const cb = pendingPingCallback;
+  closeNameModal();
+  if (cb) cb(name);
+});
+document.getElementById('name-modal').addEventListener('click', (e) => {
+  if (e.target.id === 'name-modal') closeNameModal();
+});
+
+// ---------- Toast ----------
+let toastTimer = null;
+function showToast(msg, isError) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.toggle('error', !!isError);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 4200);
+}
+
+// ---------- Wire it all up ----------
 wireUp();
 updateStatLine();
 render();
+refreshPingRows();
+// Refresh ping ages every minute (so "Pinged 4m ago" stays current)
+setInterval(refreshPingRows, 60000);
 </script>
 </body>
 </html>
